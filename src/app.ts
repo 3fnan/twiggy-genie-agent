@@ -1,0 +1,118 @@
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { and, desc, eq, gt } from 'drizzle-orm'
+import { Hono, type Context } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
+import { z } from 'zod'
+import { checkLogin, hashPassword, hashSecret, issueToken, rateLimiter, userFromToken } from './auth.ts'
+import type { Db } from './db/client.ts'
+import { tokens } from './db/schema.ts'
+import { DomainError, type ErrorCode } from './domain/errors.ts'
+import { createUser, profileInput, profilePatch, updateProfile, type UserContext } from './domain/profile.ts'
+
+const DAY = 24 * 60
+const STATUS: Partial<Record<ErrorCode, 400 | 401 | 404 | 429>> = { INVALID_INPUT: 400, UNAUTHORIZED: 401, NOT_FOUND: 404, RATE_LIMITED: 429 }
+
+const email = z.string().trim().toLowerCase().pipe(z.email().max(200))
+const signupBody = profileInput.extend({ email, password: z.string().min(8).max(200) })
+const loginBody = z.object({ email, password: z.string().max(200) })
+const tokenBody = z.object({ label: z.string().trim().min(1).max(60) })
+
+async function readBody<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
+  const parsed = schema.safeParse(await c.req.json().catch(() => undefined))
+  if (!parsed.success) throw new DomainError('INVALID_INPUT', z.prettifyError(parsed.error))
+  return parsed.data
+}
+
+/** Behind a proxy, set CLIENT_IP_HEADER to the header the host itself writes. Clients can fake any other header. */
+function clientIp(c: Context): string {
+  const header = process.env.CLIENT_IP_HEADER
+  if (header) return c.req.header(header) ?? 'unknown'
+  try { return getConnInfo(c).remote.address ?? 'unknown' } catch { return 'unknown' } // no socket in tests
+}
+
+export function createApp(db: Db) {
+  const app = new Hono()
+  const loginLimit = rateLimiter(20, 15 * 60_000)
+  const evalLimit = rateLimiter(300, 60 * 60_000)
+
+  app.onError((err, c) => {
+    if (err instanceof DomainError) return c.json({ error: { code: err.code, message: err.message, hint: err.hint } }, STATUS[err.code] ?? 409)
+    console.error(err)
+    return c.json({ error: { code: 'INTERNAL', message: 'Something went wrong on our side.' } }, 500)
+  })
+  app.use('/api/*', bodyLimit({ maxSize: 64 * 1024 }))
+
+  /** The logged-in web user. MCP tokens are not accepted: an assistant must not be able to edit allergies. */
+  async function sessionUser(c: Context): Promise<UserContext> {
+    const cookie = getCookie(c, 'session')
+    const user = cookie && (await userFromToken(db, cookie, 'session'))
+    if (!user) throw new DomainError('UNAUTHORIZED', 'Log in first.')
+    return user
+  }
+  /** The web user, or the owner of an MCP bearer token. */
+  async function anyUser(c: Context): Promise<UserContext> {
+    const bearer = c.req.header('authorization')?.match(/^Bearer (\S+)$/i)?.[1]
+    if (!bearer) return sessionUser(c)
+    const user = await userFromToken(db, bearer)
+    if (!user) throw new DomainError('UNAUTHORIZED', 'That token is not valid.')
+    return user
+  }
+  async function startSession(c: Context, userId: string) {
+    const { token } = await issueToken(db, userId, 'session', 'web', 30 * DAY)
+    setCookie(c, 'session', token, { httpOnly: true, sameSite: 'Lax', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 30 * DAY * 60 })
+    return c.json({ ok: true })
+  }
+
+  app.get('/health', c => c.json({ ok: true }))
+
+  app.post('/api/signup', async c => {
+    loginLimit(clientIp(c))
+    const { email, password, ...profile } = await readBody(c, signupBody)
+    return startSession(c, await createUser(db, profile, { email, password_hash: await hashPassword(password) }))
+  })
+  app.post('/api/login', async c => {
+    loginLimit(clientIp(c))
+    const { email, password } = await readBody(c, loginBody)
+    return startSession(c, await checkLogin(db, email, password))
+  })
+  app.post('/api/logout', async c => {
+    const cookie = getCookie(c, 'session')
+    if (cookie) await db.delete(tokens).where(eq(tokens.token_hash, hashSecret(cookie)))
+    deleteCookie(c, 'session')
+    return c.json({ ok: true })
+  })
+
+  app.post('/api/eval/token', async c => {
+    evalLimit(clientIp(c))
+    const userId = await createUser(db, await readBody(c, profileInput))
+    return c.json({ token: (await issueToken(db, userId, 'mcp', 'eval', 7 * DAY)).token })
+  })
+
+  app.get('/api/profile', async c => c.json((await anyUser(c)).profile))
+  app.put('/api/profile', async c => {
+    const user = await sessionUser(c)
+    return c.json(await updateProfile(db, user, await readBody(c, profilePatch)))
+  })
+
+  app.get('/api/tokens', async c => {
+    const user = await sessionUser(c)
+    return c.json(await db.select({ id: tokens.id, label: tokens.label, expires_at: tokens.expires_at }).from(tokens)
+      .where(and(eq(tokens.user_id, user.userId), eq(tokens.kind, 'mcp'), gt(tokens.expires_at, new Date()))).orderBy(desc(tokens.created_at)))
+  })
+  app.post('/api/tokens', async c => {
+    const user = await sessionUser(c)
+    const { label } = await readBody(c, tokenBody)
+    return c.json(await issueToken(db, user.userId, 'mcp', label, 30 * DAY))
+  })
+  app.delete('/api/tokens/:id', async c => {
+    const user = await sessionUser(c)
+    const id = z.uuid().safeParse(c.req.param('id'))
+    const gone = id.success && (await db.delete(tokens)
+      .where(and(eq(tokens.id, id.data), eq(tokens.user_id, user.userId), eq(tokens.kind, 'mcp'))).returning({ id: tokens.id })).length
+    if (!gone) throw new DomainError('NOT_FOUND', 'No such token.')
+    return c.json({ ok: true })
+  })
+
+  return app
+}
