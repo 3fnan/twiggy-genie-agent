@@ -41,7 +41,8 @@ function Conversation({ id, saved, onCartChange, onNew }: { id: string; saved: U
     // Asked aloud, answered aloud.
     onFinish: ({ message }) => { if (spoken.current) speak(message.parts.map(p => (p.type === 'text' ? p.text : '')).join(' ')) },
   })
-  const [stop, setStop] = useState<() => void>()
+  const mic = useRef<ReturnType<typeof listen>>(undefined)
+  const [listening, setListening] = useState(false)
   const [text, setText] = useState('')
   const input = useRef<HTMLTextAreaElement>(null)
   const end = useRef<HTMLDivElement>(null)
@@ -51,19 +52,21 @@ function Conversation({ id, saved, onCartChange, onNew }: { id: string; saved: U
   useEffect(() => { if (toolsDone > 0) onCartChange() }, [toolsDone, onCartChange])
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [messages, error])
 
-  useEffect(() => () => { speechSynthesis?.cancel() }, [])
+  useEffect(() => () => { mic.current?.cancel(); speechSynthesis?.cancel() }, [])
 
   function send(message: string, aloud = false) {
     if (!message.trim() || !ready) return
+    mic.current?.cancel() // typing or tapping while the microphone is on must not send twice
+    mic.current = undefined
     spoken.current = aloud
     void sendMessage({ text: message.trim() })
     setText('')
   }
   function talk() {
-    if (stop) return stop()
+    if (mic.current) return mic.current.finish()
     speechSynthesis.cancel()
-    const abort = listen({ onText: said => send(said, true), onEnd: () => setStop(undefined) })
-    setStop(() => abort)
+    setListening(true)
+    mic.current = listen({ onText: setText, onEnd: said => { mic.current = undefined; setListening(false); send(said, true) } })
   }
   const submit = (e: FormEvent) => { e.preventDefault(); send(text) }
 
@@ -99,7 +102,7 @@ function Conversation({ id, saved, onCartChange, onNew }: { id: string; saved: U
         <textarea id="ask" ref={input} rows={1} maxLength={1000} placeholder="Biryani for two, no peanuts" value={text} onChange={e => setText(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(text) } }} />
         <button className="primary" disabled={!ready || !text.trim()}>Send</button>
-        {canListen && <button type="button" className="secondary" aria-pressed={Boolean(stop)} disabled={!ready} onClick={talk}>{stop ? 'Listening…' : 'Speak'}</button>}
+        {canListen && <button type="button" className="secondary" aria-pressed={listening} disabled={!ready} onClick={talk}>{listening ? 'Listening…' : 'Speak'}</button>}
         {messages.length > 0 && <button type="button" className="link" disabled={!ready} onClick={onNew}>New chat</button>}
       </form>
     </section>

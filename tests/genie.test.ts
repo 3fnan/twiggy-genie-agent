@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { APICallError } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 import { eq } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
@@ -182,3 +183,10 @@ test('a model that never answers ends in a clear error, not endless waiting', as
     expect(body).toContain('took too long')
   } finally { spy.mockRestore() }
 }, 5000)
+
+test('a used-up model limit tells the user to wait', async () => {
+  const busy = new MockLanguageModelV4({ doStream: async () => { throw new APICallError({ message: 'quota', url: 'x', requestBodyValues: {}, statusCode: 429 }) } })
+  const cookie = `session=${(await issueToken(db, u.userId, 'session', 'web', 5)).token}`
+  const res = await createApp(db, busy).request('/api/chat', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ conversation_id: randomUUID(), text: 'pizza' }) })
+  expect(await res.text()).toContain('wait a minute')
+})

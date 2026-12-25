@@ -57,3 +57,30 @@ test('sign up, ask, see the steps, approve, see the order', async ({ page }) => 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
   expect(problems).toEqual([])
 })
+
+test('a spoken sentence is sent once, when the speaker is done', async ({ page }) => {
+  await page.addInitScript(() => {
+    // Like Chrome: the guess so far arrives again and again, then the end.
+    (window as any).SpeechRecognition = (window as any).webkitSpeechRecognition = class {
+      onresult?: (e: object) => void
+      onend?: () => void
+      timers: number[] = []
+      start() {
+        [['I'], ['I want', ' to shower'], ['I want', 'I want a shawarma'], ['I want', ' a shawarma']].forEach((pieces, i) => this.timers.push(window.setTimeout(() => this.onresult?.({ results: pieces.map(transcript => [{ transcript }]) }), 300 * (i + 1))))
+        this.timers.push(window.setTimeout(() => this.onend?.(), 1800))
+      }
+      stop() { this.timers.forEach(clearTimeout); this.onend?.() }
+      abort() { this.stop() }
+    }
+  })
+  await page.goto('/')
+  await page.getByLabel('Email').fill('voice@example.com')
+  await page.getByLabel(/^Password/).fill('correct horse')
+  await page.getByLabel('City').selectOption('Pune')
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await page.getByRole('button', { name: 'Speak' }).click()
+  await expect(page.getByLabel('Message to Genie')).toHaveValue('I want a shawarma') // the words show while speaking
+  await expect(page.getByLabel('You', { exact: true })).toHaveText(['I want a shawarma'])
+  await expect(page.getByLabel('Genie', { exact: true })).toHaveCount(1)
+  await expect(page.getByLabel('You', { exact: true })).toHaveCount(1)
+})

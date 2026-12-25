@@ -1,6 +1,6 @@
 import { createMCPClient } from '@ai-sdk/mcp'
 import {
-  convertToModelMessages, createUIMessageStreamResponse, getToolName, isStepCount, isToolUIPart, streamText, toUIMessageStream,
+  APICallError, RetryError, convertToModelMessages, createUIMessageStreamResponse, getToolName, isStepCount, isToolUIPart, streamText, toUIMessageStream,
   type LanguageModel, type ToolSet, type UIMessage,
 } from 'ai'
 import { and, asc, count, eq, gt } from 'drizzle-orm'
@@ -151,7 +151,9 @@ export async function runTurn({ db, user, conversationId, text, model, appFetch 
     })
     const stream = toUIMessageStream({
       stream: result.stream,
-      onError: () => 'Genie could not answer just now. Please try again.',
+      onError: error => isRateLimit(error)
+        ? 'Genie is getting too many messages right now. Please wait a minute and try again.'
+        : 'Genie could not answer just now. Please try again.',
       messageMetadata: ({ part }) => (part.type === 'finish' ? { usage: part.totalUsage } : undefined),
       onEnd: async ({ responseMessage }) => {
         if (responseMessage.parts.length > 0) await db.insert(messages).values({ conversation_id: conversation.id, role: 'assistant', parts: responseMessage.parts })
@@ -167,6 +169,11 @@ export async function runTurn({ db, user, conversationId, text, model, appFetch 
     await endSession()
     throw err
   }
+}
+
+function isRateLimit(error: unknown): boolean {
+  const cause = RetryError.isInstance(error) ? error.lastError : error
+  return APICallError.isInstance(cause) && cause.statusCode === 429
 }
 
 async function drain(stream: ReadableStream<unknown>) {
