@@ -12,6 +12,7 @@ import { getMenu, searchFilters, searchRestaurants } from './domain/catalog.ts'
 import { DomainError, type ErrorCode } from './domain/errors.ts'
 import { cancelOrder, listOrders, placeOrder, previewOrder, trackOrder } from './domain/orders.ts'
 import { createUser, profileInput, profilePatch, updateProfile, type UserContext } from './domain/profile.ts'
+import { createMcp } from './mcp.ts'
 
 const DAY = 24 * 60
 const STATUS: Partial<Record<ErrorCode, 400 | 401 | 404 | 429>> = { INVALID_INPUT: 400, UNAUTHORIZED: 401, NOT_FOUND: 404, RATE_LIMITED: 429 }
@@ -55,7 +56,7 @@ export function createApp(db: Db) {
     console.error(err)
     return c.json({ error: { code: 'INTERNAL', message: 'Something went wrong on our side.' } }, 500)
   })
-  app.use('/api/*', bodyLimit({ maxSize: 64 * 1024 }))
+  app.use(bodyLimit({ maxSize: 64 * 1024 }))
 
   /** The logged-in web user. MCP tokens are not accepted: an assistant must not be able to edit allergies. */
   async function sessionUser(c: Context): Promise<UserContext> {
@@ -64,11 +65,14 @@ export function createApp(db: Db) {
     if (!user) throw new DomainError('UNAUTHORIZED', 'Log in first.')
     return user
   }
+  async function bearerUser(c: Context): Promise<UserContext | null> {
+    const token = c.req.header('authorization')?.match(/^Bearer (\S+)$/i)?.[1]
+    return token ? userFromToken(db, token) : null
+  }
   /** The web user, or the owner of an MCP bearer token. */
   async function anyUser(c: Context): Promise<UserContext> {
-    const bearer = c.req.header('authorization')?.match(/^Bearer (\S+)$/i)?.[1]
-    if (!bearer) return sessionUser(c)
-    const user = await userFromToken(db, bearer)
+    if (!c.req.header('authorization')) return sessionUser(c)
+    const user = await bearerUser(c)
     if (!user) throw new DomainError('UNAUTHORIZED', 'That token is not valid.')
     return user
   }
@@ -139,6 +143,13 @@ export function createApp(db: Db) {
   app.get('/api/orders', async c => c.json(await listOrders(db, await anyUser(c))))
   app.get('/api/orders/:id', async c => c.json(await trackOrder(db, await anyUser(c), c.req.param('id'))))
   app.post('/api/orders/:id/cancel', async c => c.json(await cancelOrder(db, await anyUser(c), c.req.param('id'))))
+
+  const mcp = createMcp(db)
+  app.all('/mcp', async c => {
+    const user = await bearerUser(c)
+    if (!user) return c.json({ error: { code: 'UNAUTHORIZED', message: 'Send "Authorization: Bearer <token>".' } }, 401, { 'WWW-Authenticate': 'Bearer realm="twiggy"' })
+    return mcp(c.req.raw, user)
+  })
 
   return app
 }
