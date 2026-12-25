@@ -1,4 +1,4 @@
-import { boolean, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { boolean, doublePrecision, index, integer, json, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 import type { Allergen, Diet } from '../domain/rules.ts'
 
 // Column keys are snake_case so rows match the dataset files and the MCP output without any mapping.
@@ -109,8 +109,11 @@ export const orderItems = pgTable('order_items', {
 }, t => [primaryKey({ columns: [t.order_id, t.dish_id] })])
 
 export const conversations = pgTable('conversations', {
-  id: uuid().primaryKey().defaultRandom(),
+  id: uuid().primaryKey(),
   user_id: userId(),
+  // Allergies said in this chat. They outlive single orders, unlike the limits on the cart.
+  avoid_allergens: text().array().$type<Allergen[]>().notNull().default([]),
+  untracked_allergies: text().array().notNull().default([]),
   created_at: createdAt(),
 }, t => [index().on(t.user_id)])
 
@@ -118,6 +121,6 @@ export const messages = pgTable('messages', {
   id: uuid().primaryKey().defaultRandom(),
   conversation_id: uuid().notNull().references(() => conversations.id, { onDelete: 'cascade' }),
   role: text().$type<'user' | 'assistant'>().notNull(),
-  parts: jsonb().$type<unknown[]>().notNull(),
+  parts: json().$type<unknown[]>().notNull(),
   created_at: createdAt(),
 }, t => [index().on(t.conversation_id)])

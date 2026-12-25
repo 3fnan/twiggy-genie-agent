@@ -15,6 +15,13 @@
       "when": 1798221169399,
       "tag": "0001_cart_without_restaurant",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798221765363,
+      "tag": "0002_chat",
+      "breakpoints": true
     }
   ]
 }

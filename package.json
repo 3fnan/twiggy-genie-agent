@@ -14,9 +14,12 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "@ai-sdk/google": "^4.0.149",
+    "@ai-sdk/mcp": "^2.0.122",
     "@electric-sql/pglite": "^0.6.4",
     "@hono/node-server": "^2.2.0",
     "@modelcontextprotocol/server": "^2.6.0",
+    "ai": "^7.1.20",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.5",
     "pg": "^8.23.1",

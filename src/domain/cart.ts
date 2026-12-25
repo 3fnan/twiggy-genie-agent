@@ -78,12 +78,14 @@ export async function saveLimits(db: Db, userId: string, limits: Limits): Promis
   if (avoid.length === 0 && limits.max_total === undefined && limits.max_eta_minutes === undefined) return
   await db.transaction(async tx => {
     const cart = await lockCart(tx, userId)
-    await tx.update(carts).set({
+    const next = {
       avoid_allergens: [...new Set([...cart.avoid_allergens, ...avoid])],
       max_total: limits.max_total === undefined ? cart.max_total : limits.max_total && Math.floor(limits.max_total),
       max_eta_minutes: limits.max_eta_minutes === undefined ? cart.max_eta_minutes : limits.max_eta_minutes && Math.floor(limits.max_eta_minutes),
-      version: cart.version + 1,
-    }).where(eq(carts.id, cart.id))
+    }
+    // Repeating a known limit must not make an open confirmation stale.
+    const same = next.avoid_allergens.length === cart.avoid_allergens.length && next.max_total === cart.max_total && next.max_eta_minutes === cart.max_eta_minutes
+    if (!same) await tx.update(carts).set({ ...next, version: cart.version + 1 }).where(eq(carts.id, cart.id))
   })
 }
 

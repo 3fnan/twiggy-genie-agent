@@ -1,3 +1,4 @@
+import { google } from '@ai-sdk/google'
 import { serve } from '@hono/node-server'
 import { createApp } from './app.ts'
 import { createDb } from './db/client.ts'
@@ -8,4 +9,6 @@ if (!url && process.env.NODE_ENV === 'production') throw new Error('Set DATABASE
 
 const db = await createDb(url || '.data')
 await seed(db)
-serve({ fetch: createApp(db).fetch, port: Number(process.env.PORT ?? 3000) }, info => console.log(`Twiggy Genie is on http://localhost:${info.port}`))
+const model = process.env.GOOGLE_GENERATIVE_AI_API_KEY ? google(process.env.GENIE_MODEL || 'gemini-flash-latest') : undefined
+if (!model) console.warn('GOOGLE_GENERATIVE_AI_API_KEY is not set: the API and /mcp work, the chat does not.')
+serve({ fetch: createApp(db, model).fetch, port: Number(process.env.PORT ?? 3000) }, info => console.log(`Twiggy Genie is on http://localhost:${info.port}`))

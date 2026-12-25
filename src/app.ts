@@ -1,9 +1,11 @@
 import { getConnInfo } from '@hono/node-server/conninfo'
+import type { LanguageModel } from 'ai'
 import { and, desc, eq, gt } from 'drizzle-orm'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { z } from 'zod'
+import { findConversation, readMessages, runTurn } from './agent/genie.ts'
 import { checkLogin, hashPassword, hashSecret, issueToken, rateLimiter, userFromToken } from './auth.ts'
 import type { Db } from './db/client.ts'
 import { tokens } from './db/schema.ts'
@@ -15,12 +17,13 @@ import { createUser, profileInput, profilePatch, updateProfile, type UserContext
 import { createMcp } from './mcp.ts'
 
 const DAY = 24 * 60
-const STATUS: Partial<Record<ErrorCode, 400 | 401 | 404 | 429>> = { INVALID_INPUT: 400, UNAUTHORIZED: 401, NOT_FOUND: 404, RATE_LIMITED: 429 }
+const STATUS: Partial<Record<ErrorCode, 400 | 401 | 404 | 429 | 503>> = { INVALID_INPUT: 400, UNAUTHORIZED: 401, NOT_FOUND: 404, RATE_LIMITED: 429, CHAT_OFF: 503 }
 
 const email = z.string().trim().toLowerCase().pipe(z.email().max(200))
 const signupBody = profileInput.extend({ email, password: z.string().min(8).max(200) })
 const loginBody = z.object({ email, password: z.string().max(200) })
 const placeBody = z.object({ confirmation_id: z.string().max(200) })
+const chatBody = z.object({ conversation_id: z.uuid(), text: z.string().trim().min(1).max(1000) })
 const tokenBody = z.object({ label: z.string().trim().min(1).max(60) })
 
 function parse<T extends z.ZodType>(schema: T, value: unknown): z.infer<T> {
@@ -46,7 +49,8 @@ function clientIp(c: Context): string {
   try { return getConnInfo(c).remote.address ?? 'unknown' } catch { return 'unknown' } // no socket in tests
 }
 
-export function createApp(db: Db) {
+/** Without a model everything works except the chat. */
+export function createApp(db: Db, model?: LanguageModel) {
   const app = new Hono()
   const loginLimit = rateLimiter(20, 15 * 60_000)
   const evalLimit = rateLimiter(300, 60 * 60_000)
@@ -149,6 +153,18 @@ export function createApp(db: Db) {
     const user = await bearerUser(c)
     if (!user) return c.json({ error: { code: 'UNAUTHORIZED', message: 'Send "Authorization: Bearer <token>".' } }, 401, { 'WWW-Authenticate': 'Bearer realm="twiggy"' })
     return mcp(c.req.raw, user)
+  })
+
+  // Web login only: a leaked MCP token must not be able to spend money on the model.
+  app.post('/api/chat', async c => {
+    const user = await sessionUser(c)
+    const { conversation_id, text } = await readBody(c, chatBody)
+    if (!model) throw new DomainError('CHAT_OFF', 'The chat is not set up on this server: GOOGLE_GENERATIVE_AI_API_KEY is missing.')
+    return runTurn({ db, user, conversationId: conversation_id, text, model, appFetch: async (url, init) => app.request(url, init) })
+  })
+  app.get('/api/conversations/:id', async c => {
+    const user = await sessionUser(c)
+    return c.json(await readMessages(db, await findConversation(db, user, parse(z.uuid(), c.req.param('id')))))
   })
 
   return app
