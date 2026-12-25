@@ -22,7 +22,7 @@ export function useLiveStatus(order: Pick<OrderView, 'id' | 'status'>): OrderSta
     }
     return () => source.close()
   }, [order.id, order.status])
-  return status
+  return isOver(order.status) ? order.status : status
 }
 
 export const LiveStatus = ({ order }: { order: Pick<OrderView, 'id' | 'status'> }) => <p role="status"><strong>{STATUS_NAMES[useLiveStatus(order)]}</strong></p>

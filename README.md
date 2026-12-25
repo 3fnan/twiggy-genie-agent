@@ -84,5 +84,6 @@ _Added after the first full runs._ The eval script plays all 40 sample intents a
 - **A confirmation id proves that a preview was made, not that a person said yes.** In Genie, code also checks the user's own words. In someone else's assistant, that part is up to the assistant.
 - **Fish, sesame and other allergies are not in the dataset.** Genie says so and adds a warning to every preview.
 - Orders follow a simulated timeline: accepted after 15 seconds, delivered after 4 minutes. `SIM_SPEED` changes the pace.
+- **Speak** uses the browser's own speech recognition. Chrome sends that audio to Google.
 - Prices have no fees or taxes, and there is no payment.
 - Rate limits are kept in memory, so they cover one server instance.
