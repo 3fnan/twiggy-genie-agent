@@ -1,9 +1,12 @@
 import { getConnInfo } from '@hono/node-server/conninfo'
+import { serveStatic } from '@hono/node-server/serve-static'
 import type { LanguageModel } from 'ai'
 import { and, desc, eq, gt } from 'drizzle-orm'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
+import { secureHeaders } from 'hono/secure-headers'
+import { streamSSE } from 'hono/streaming'
 import { z } from 'zod'
 import { findConversation, readMessages, runTurn } from './agent/genie.ts'
 import { checkLogin, hashPassword, hashSecret, issueToken, rateLimiter, userFromToken } from './auth.ts'
@@ -60,6 +63,7 @@ export function createApp(db: Db, model?: LanguageModel) {
     console.error(err)
     return c.json({ error: { code: 'INTERNAL', message: 'Something went wrong on our side.' } }, 500)
   })
+  app.use(secureHeaders({ contentSecurityPolicy: { defaultSrc: ["'self'"], imgSrc: ["'self'", 'data:'], fontSrc: ["'self'", 'data:'], frameAncestors: ["'none'"], objectSrc: ["'none'"], baseUri: ["'none'"] } }))
   app.use(bodyLimit({ maxSize: 64 * 1024 }))
 
   /** The logged-in web user. MCP tokens are not accepted: an assistant must not be able to edit allergies. */
@@ -146,6 +150,18 @@ export function createApp(db: Db, model?: LanguageModel) {
   app.post('/api/orders', async c => c.json(await placeOrder(db, await anyUser(c), (await readBody(c, placeBody)).confirmation_id)))
   app.get('/api/orders', async c => c.json(await listOrders(db, await anyUser(c))))
   app.get('/api/orders/:id', async c => c.json(await trackOrder(db, await anyUser(c), c.req.param('id'))))
+  // Live tracking: one event per status change, until the order is delivered or cancelled.
+  app.get('/api/orders/:id/events', async c => {
+    const user = await anyUser(c)
+    let order = await trackOrder(db, user, c.req.param('id'))
+    return streamSSE(c, async stream => {
+      for (let sent = ''; !stream.aborted; order = await trackOrder(db, user, order.id)) {
+        if (order.status !== sent) await stream.writeSSE({ data: (sent = order.status) })
+        if (sent === 'DELIVERED' || sent === 'CANCELLED') break
+        await stream.sleep(1000)
+      }
+    })
+  })
   app.post('/api/orders/:id/cancel', async c => c.json(await cancelOrder(db, await anyUser(c), c.req.param('id'))))
 
   const mcp = createMcp(db)
@@ -166,6 +182,8 @@ export function createApp(db: Db, model?: LanguageModel) {
     const user = await sessionUser(c)
     return c.json(await readMessages(db, await findConversation(db, user, parse(z.uuid(), c.req.param('id')))))
   })
+
+  app.use(serveStatic({ root: './dist' })) // the built web app
 
   return app
 }

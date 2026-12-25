@@ -156,3 +156,13 @@ test('a reply is saved even when the browser goes away', async () => {
   await res.body!.cancel()
   await vi.waitFor(async () => expect(await history()).toHaveLength(2), 5000)
 })
+
+test('Genie knows the usual dishes', async () => {
+  const first = await chat([add(dish), preview, 'Order?', placeLatest, 'Ordered'])
+  await first.send('food')
+  await first.send('yes')
+  let seen = ''
+  const second = await chat([p => { seen = p; return 'Sure' }])
+  await second.send('my usual')
+  expect(seen).toContain(`${dish.name} (${dish.id})`)
+})

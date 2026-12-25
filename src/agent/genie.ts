@@ -9,6 +9,7 @@ import type { Db } from '../db/client.ts'
 import { conversations, messages, tokens } from '../db/schema.ts'
 import { saveLimits } from '../domain/cart.ts'
 import { DomainError } from '../domain/errors.ts'
+import { usualDishes } from '../domain/orders.ts'
 import type { UserContext } from '../domain/profile.ts'
 import { isClearYes, readLimits } from './guard.ts'
 
@@ -20,10 +21,10 @@ const DAILY_TOTAL = 1000 // protects the model bill
 type Conversation = typeof conversations.$inferSelect
 type Parts = UIMessage['parts']
 
-const instructions = ({ profile }: UserContext, untracked: string[]) => `You are Genie, the ordering assistant of Twiggy, a food delivery app in India. Be warm and brief. Reply in the language and script the user writes in, including Hinglish.
+const instructions = ({ profile }: UserContext, untracked: string[], usual: Awaited<ReturnType<typeof usualDishes>>) => `You are Genie, the ordering assistant of Twiggy, a food delivery app in India. Be warm and brief. Reply in the language and script the user writes in, including Hinglish. Write plain text without Markdown.
 
 The user: diet ${profile.diet}; allergies: ${profile.allergens.join(', ') || 'none'}; city ${profile.city}; usual budget ₹${profile.budget} per order. You know this already, so never ask for it.
-${untracked.length > 0 ? `The user is allergic to ${untracked.join(', ')}, which the restaurants' data does not cover. Say clearly that you cannot check it before they decide, and avoid dishes whose name suggests it.\n` : ''}
+${usual.length > 0 ? `Dishes they order most: ${usual.map(d => `${d.name} (${d.dish_id}) from ${d.restaurant}`).join('; ')}. For "my usual", add the first one. You may suggest these when a request is vague; still ask first.\n` : ''}${untracked.length > 0 ? `The user is allergic to ${untracked.join(', ')}, which the restaurants' data does not cover. Say clearly that you cannot check it before they decide, and avoid dishes whose name suggests it.\n` : ''}
 Act or ask:
 - Act when there is anything to search for: a dish, cuisine, restaurant, taste, meal, price, time or dietary need. Pick the best match and put it in the cart; do not ask the user to choose between good options.
 - Ask exactly one short question when there is nothing to search for ("something nice") or when a reference points at nothing ("make it two" with an empty cart).
@@ -139,7 +140,7 @@ export async function runTurn({ db, user, conversationId, text, model, appFetch 
     const recent = [...history, { id: saved!.id, role: 'user' as const, parts: [{ type: 'text' as const, text }] }].slice(-HISTORY)
     const result = streamText({
       model,
-      instructions: instructions(user, unchecked),
+      instructions: instructions(user, unchecked, await usualDishes(db, user)),
       messages: await convertToModelMessages(recent.slice(recent.findIndex(m => m.role === 'user')), { ignoreIncompleteToolCalls: true }),
       tools,
       stopWhen: isStepCount(MAX_STEPS),

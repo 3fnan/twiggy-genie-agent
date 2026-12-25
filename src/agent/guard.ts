@@ -20,10 +20,10 @@ const PRICE = [
   new RegExp(`(?:${AT_MOST}|budget(?: is| of|:)?)\\s*(?:₹|rs\\.?|inr)?\\s*(\\d[\\d,]*)(?!\\d|\\s*(?:${MINUTES}|each|per\\b|hours?))`),
   /(?:₹|rs\.?\s*)?(\d[\d,]*)\s*(?:rupees\s*|rs\s*)?(?:max\b|se kam|ke andar|tak\b)/,
 ]
-const TIME = [new RegExp(`(?:\\bin|${AT_MOST})\\s*(\\d+)\\s*${MINUTES}(?!\\s*ago)`), new RegExp(`(\\d+)\\s*${MINUTES}\\s*max`)]
+const TIME = [new RegExp(`(?:\\bin|${AT_MOST})\\s*(\\d+)\\s*${MINUTES}(?!\\s*ago)`), new RegExp(`(\\d+)\\s*${MINUTES}\\s*(?:max|mein\\b|ke andar)`)]
 
 /** "no paneer" is a dislike, so after "no" only the allergen's own name counts. After "allergic to", any food does. */
-const OWN_NAMES = new Set([...ALLERGENS, 'nut', 'milk', 'lactose', 'wheat', 'soya', 'groundnut'])
+const OWN_NAMES = new Set([...ALLERGENS, 'nut', 'milk', 'lactose', 'wheat', 'soya', 'groundnut', 'doodh', 'gehu', 'mungfali', 'moongfali', 'anda', 'ande'])
 const ownName = (food: string) => OWN_NAMES.has(food.replace(/[\s-]+/g, '_').replace(/s$/, ''))
 
 const FILLER = new Set(['a', 'an', 'any', 'anything', 'no', 'my', 'the', 'food', 'severe', 'bad', 'have', 'has', 'is', 'nothing', 'some', 'these', 'other', 'of', 'mild', 'serious', 'this', 'that', 'it'])
@@ -54,9 +54,10 @@ export function readLimits(message: string): StatedLimits {
     }
     for (const m of sentence.matchAll(/(\bno )?\b((?:[a-z]+[ -])?[a-z]+)(?: se)? allerg(?:y|ies)\b/g)) {
       if (m[1]) continue
-      const last = m[2]!.split(/[ -]/).at(-1)!
-      if (m[2]!.startsWith('no ')) continue
-      if (allergensFor(m[2]!)) add(m[2]!)
+      const food = m[2]!.replace(/ se$/, '') // "kaju se allergy"
+      const last = food.split(/[ -]/).at(-1)!
+      if (food.startsWith('no ')) continue
+      if (allergensFor(food)) add(food)
       else if (allergensFor(last)) add(last)
       else if (!FILLER.has(last)) untracked.add(last)
     }
@@ -67,7 +68,8 @@ export function readLimits(message: string): StatedLimits {
         add(food)
       }
     }
-    for (const m of sentence.matchAll(/\b((?:tree[ -])?[a-z]+)[ -]free\b/g)) if (ownName(m[1]!)) add(m[1]!)
+    // "peanut-free", and Hinglish: "mungfali ke bina", "anda nahi khata", "peanut mat dalna"
+    for (const m of sentence.matchAll(/\b((?:tree[ -])?[a-z]+)(?:[ -]free| ke bina| mat| nahin?)\b/g)) if (ownName(m[1]!)) add(m[1]!)
   }
 
   const number = (patterns: RegExp[]) => {

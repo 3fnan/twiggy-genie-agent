@@ -48,14 +48,14 @@ function describeCart(cart: Cart, profile: Profile, lines: { quantity: number; d
   for (const { dish } of lines) {
     for (const code of blockReasons(dish, profile.diet, avoid)) {
       problems.push(code === 'ALLERGEN_BLOCKED'
-        ? new DomainError(code, `${dish.name} (${dish.id}) contains ${dish.allergens.filter(a => avoid.includes(a)).join(', ')}, which this user must avoid.`, 'Choose another dish. This rule cannot be overridden.')
-        : new DomainError(code, `${dish.name} (${dish.id}) does not fit the user's ${profile.diet} diet.`, 'Choose another dish. This rule cannot be overridden.'))
+        ? new DomainError(code, `${dish.name} (${dish.id}) contains ${dish.allergens.filter(a => avoid.includes(a)).join(', ')}, which must be avoided.`, 'Choose another dish. This rule cannot be overridden.')
+        : new DomainError(code, `${dish.name} (${dish.id}) does not fit a ${profile.diet} diet.`, 'Choose another dish. This rule cannot be overridden.'))
     }
   }
   if (restaurant && !restaurant.is_open) problems.push(new DomainError('RESTAURANT_CLOSED', `${restaurant.name} is closed.`, 'Choose another restaurant.'))
   if (restaurant && restaurant.city !== profile.city) problems.push(new DomainError('OUT_OF_AREA', `${restaurant.name} is in ${restaurant.city} and does not deliver to ${profile.city}.`))
-  if (cart.max_total !== null && total > cart.max_total) problems.push(new DomainError('LIMIT_EXCEEDED', `The total would be ₹${total}, above the user's limit of ₹${cart.max_total}.`, 'Choose something cheaper, or ask the user to change the limit.'))
-  if (cart.max_eta_minutes !== null && eta !== null && eta > cart.max_eta_minutes) problems.push(new DomainError('LIMIT_EXCEEDED', `Delivery would take ${eta} minutes, above the user's limit of ${cart.max_eta_minutes}.`, 'Choose something faster, or ask the user to change the limit.'))
+  if (cart.max_total !== null && total > cart.max_total) problems.push(new DomainError('LIMIT_EXCEEDED', `The total would be ₹${total}, above the limit of ₹${cart.max_total}.`, 'Choose something cheaper, or ask the user to change the limit.'))
+  if (cart.max_eta_minutes !== null && eta !== null && eta > cart.max_eta_minutes) problems.push(new DomainError('LIMIT_EXCEEDED', `Delivery would take ${eta} minutes, above the limit of ${cart.max_eta_minutes}.`, 'Choose something faster, or ask the user to change the limit.'))
 
   const view = {
     restaurant: restaurant ? { id: restaurant.id, name: restaurant.name } : null,

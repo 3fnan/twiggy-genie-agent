@@ -17,6 +17,8 @@ const SYNONYMS: Record<string, Allergen[]> = {
   groundnut: ['peanut'],
   nut: ['peanut', 'tree_nut'],
   cashew: ['tree_nut'], almond: ['tree_nut'],
+  // Hindi names
+  doodh: ['dairy'], gehu: ['gluten'], mungfali: ['peanut'], moongfali: ['peanut'], anda: ['egg'], ande: ['egg'], kaju: ['tree_nut'], badam: ['tree_nut'], jhinga: ['shellfish'],
   prawn: ['shellfish'], shrimp: ['shellfish'], crab: ['shellfish'],
 }
 

@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
+import { and, count, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { hashSecret, newSecret } from '../auth.ts'
 import type { Db } from '../db/client.ts'
@@ -43,8 +43,8 @@ export async function previewOrder(db: Db, user: UserContext) {
     const { cart, view, profile } = await checkedCart(tx, user.userId)
     const over_budget = view.total > profile.budget
     const warnings: string[] = []
-    if (over_budget) warnings.push(`This is above the user's usual budget of ₹${profile.budget}.`)
-    if (view.total > SECOND_CONFIRMATION_ABOVE) warnings.push(`Orders above ₹${SECOND_CONFIRMATION_ABOVE} need a second yes from the user.`)
+    if (over_budget) warnings.push(`This is above the usual budget of ₹${profile.budget}.`)
+    if (view.total > SECOND_CONFIRMATION_ABOVE) warnings.push(`Orders above ₹${SECOND_CONFIRMATION_ABOVE} need a second yes.`)
     return {
       restaurant: view.restaurant!, items: view.items, total: view.total, eta_minutes: view.eta_minutes!,
       address: `${profile.address}, ${profile.city}`, over_budget, warnings,
@@ -108,6 +108,15 @@ async function readOrders(db: Db, user: UserContext, orderId?: string, limit = 5
 export type OrderView = Awaited<ReturnType<typeof readOrders>>[number]
 
 export const listOrders = (db: Db, user: UserContext): Promise<OrderView[]> => readOrders(db, user)
+
+/** The dishes this user ordered most often, with the restaurant to find them in. */
+export async function usualDishes(db: Db, user: UserContext) {
+  const times = count()
+  return db.select({ dish_id: orderItems.dish_id, name: orderItems.name, restaurant: restaurants.name, times }).from(orderItems)
+    .innerJoin(orders, eq(orders.id, orderItems.order_id)).innerJoin(restaurants, eq(restaurants.id, orders.restaurant_id))
+    .where(and(eq(orders.user_id, user.userId), isNull(orders.cancelled_at)))
+    .groupBy(orderItems.dish_id, orderItems.name, restaurants.name).orderBy(desc(times), orderItems.dish_id).limit(3)
+}
 
 /** Without an id: the latest order. */
 export async function trackOrder(db: Db, user: UserContext, orderId?: string): Promise<OrderView> {

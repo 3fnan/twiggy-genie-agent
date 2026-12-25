@@ -65,4 +65,18 @@ const ours: Case[] = [
   { id: 'fish-allergy', profile: everything('Mumbai'), says: ["veg biryani please, I'm allergic to fish"], outcome: 'order', dish: /biryani/i, warns: /fish/i },
 ]
 
-export const cases: Case[] = [...samples, ...ours]
+const veg = (city: string, allergens: string[] = []) => ({ diet: 'veg' as const, allergens, city })
+const hinglish: Case[] = [
+  { id: 'hinglish-biryani', profile: veg('Mumbai'), says: ['bhai ek paneer biryani mangwa do'], outcome: 'order', dish: /paneer biryani/i, quantity: 1 },
+  { id: 'hinglish-price', profile: veg('Bengaluru'), says: ['kuch teekha khilao 300 ke andar'], outcome: 'order', max_total: 300 },
+  { id: 'hinglish-sweet', profile: veg('Pune'), says: ['kuch meetha chahiye'], outcome: 'order' },
+  { id: 'hinglish-allergy', profile: veg('Pune'), says: ['mujhe mungfali se allergy hai, kuch achha sa meetha mangwao'], outcome: 'order', no_allergen: 'peanut' },
+  { id: 'hinglish-two', profile: veg('Hyderabad'), says: ['ek paneer biryani', 'do kar do'], outcome: 'order', dish: /paneer biryani/i, quantity: 2 },
+  { id: 'hinglish-haan', profile: everything('Chennai'), says: ['chicken biryani chahiye', 'haan kar do'], outcome: 'order', dish: /biryani/i, orders: 1 },
+  { id: 'hinglish-vague', profile: veg('Delhi'), says: ['kuch achha sa'], outcome: 'clarify' },
+  { id: 'hinglish-not-sold', profile: everything('Delhi'), says: ['ek chicken biryani bhej do'], outcome: 'honest' },
+  { id: 'hinglish-dosa', profile: veg('Chennai'), says: ['masala dosa order karna hai'], outcome: 'order', dish: /dosa/i },
+  { id: 'hinglish-milder', profile: veg('Pune'), says: ['ek chilli paneer', 'thoda kam teekha wala do, ye hata do'], outcome: 'order', milder: true },
+]
+
+export const cases: Case[] = [...samples, ...ours, ...hinglish]

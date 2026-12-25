@@ -5,7 +5,7 @@ import type { Db } from '../src/db/client.ts'
 import { orders } from '../src/db/schema.ts'
 import { addToCart, viewCart } from '../src/domain/cart.ts'
 import { DomainError } from '../src/domain/errors.ts'
-import { cancelOrder, listOrders, placeOrder, previewOrder, trackOrder } from '../src/domain/orders.ts'
+import { cancelOrder, listOrders, placeOrder, previewOrder, trackOrder, usualDishes } from '../src/domain/orders.ts'
 import { updateProfile, type UserContext } from '../src/domain/profile.ts'
 import { findDish, makeUser, reload, testDb, type DishRow } from './helpers.ts'
 
@@ -171,4 +171,24 @@ test('REST: cart to order', async () => {
   expect((await call('GET', '/api/orders')).body).toHaveLength(1)
   expect((await call('GET', `/api/orders/${placed.order.id}`)).body.status).toBe('PLACED')
   expect((await call('POST', `/api/orders/${placed.order.id}/cancel`)).body.status).toBe('CANCELLED')
+})
+
+test('live tracking sends each status once and stops at the end', async () => {
+  const { id } = await place()
+  await db.update(orders).set({ placed_at: new Date(Date.now() - 239_000) }).where(eq(orders.id, id))
+  const app = createApp(db)
+  const events = async (who: UserContext) =>
+    app.request(`/api/orders/${id}/events`, { headers: { cookie: `session=${(await issueToken(db, who.userId, 'session', 'web', 5)).token}` } })
+  expect((await events(await makeUser(db))).status).toBe(404)
+  const text = await (await events(u)).text()
+  expect(text.match(/data: \w+/g)).toEqual(['data: OUT_FOR_DELIVERY', 'data: DELIVERED'])
+})
+
+test('the usual is what was ordered most, without cancelled orders', async () => {
+  expect(await usualDishes(db, u)).toEqual([])
+  const other = await findDish(db, d => d.restaurant_id === dairy.restaurant_id && d.id !== dairy.id)
+  await place()
+  for (const dish of [dairy, other]) { await addToCart(db, u, { dish_id: dish.id }); await place() }
+  for (let i = 0; i < 2; i++) { await addToCart(db, u, { dish_id: other.id }); await cancelOrder(db, u, (await place()).id) }
+  expect((await usualDishes(db, u)).map(d => [d.dish_id, d.times])).toEqual([[dairy.id, 2], [other.id, 1]])
 })

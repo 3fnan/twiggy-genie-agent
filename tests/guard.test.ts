@@ -16,19 +16,20 @@ test.each([
 ])('price: %s', (text, max_total) => expect(readLimits(text)).toEqual({ ...none, max_total }))
 
 test.each([
-  ['within 30 minutes', 30], ['in 45 mins please', 45], ['under 20 min', 20], ['in half an hour', 30], ['within an hour', 60], ['30 min max', 30],
+  ['within 30 minutes', 30], ['in 45 mins please', 45], ['under 20 min', 20], ['in half an hour', 30], ['within an hour', 60], ['30 min max', 30], ['30 minute mein', 30], ['20 minute ke andar', 20],
 ])('time: %s', (text, max_eta_minutes) => expect(readLimits(text)).toEqual({ ...none, max_eta_minutes }))
 
 test.each([
   'two dosas under 200 each', 'I ordered 10 minutes ago', 'get me 2 biryanis', 'no onions please', 'no paneer today', 'no problem', 'I am not allergic to peanuts',
-  'I have no allergies', 'no prawns', 'yes', '',
+  'I have no allergies', 'no prawns', 'yes', '', 'pyaaz mat dalna', 'nahi chahiye', 'peanut chikki, spicy nahi',
 ])('"%s" sets nothing', text => expect(readLimits(text)).toEqual(none))
 
 test.each([
   ['no dairy or eggs', ['dairy', 'egg']], ['without nuts', ['peanut', 'tree_nut']], ['gluten-free pasta', ['gluten']], ['nut free please', ['peanut', 'tree_nut']],
   ["I'm allergic to paneer", ['dairy']], ['allergic to tree nuts, soy and prawns', ['tree_nut', 'soy', 'shellfish']], ['I have a peanut allergy', ['peanut']],
   ["I can't have milk", ['dairy']], ['mujhe peanut se allergy hai', ['peanut']], ['allergic to peanuts and I want biryani', ['peanut']], ['avoid shellfish', ['shellfish']],
-  ['no peanuts, no soy', ['peanut', 'soy']],
+  ['no peanuts, no soy', ['peanut', 'soy']], ['bina mungfali ke kuch', ['peanut']], ['mungfali ke bina', ['peanut']], ['mujhe doodh se allergy hai', ['dairy']],
+  ['anda nahi khata', ['egg']], ['mungfali mat dalna', ['peanut']], ['kaju se allergy hai', ['tree_nut']],
 ])('allergy: %s', (text, expected) => {
   const r = readLimits(text)
   expect(r.avoid_allergens.toSorted()).toEqual(expected.toSorted())
