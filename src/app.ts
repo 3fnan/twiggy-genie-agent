@@ -7,7 +7,10 @@ import { z } from 'zod'
 import { checkLogin, hashPassword, hashSecret, issueToken, rateLimiter, userFromToken } from './auth.ts'
 import type { Db } from './db/client.ts'
 import { tokens } from './db/schema.ts'
+import { addToCart, addToCartInput, viewCart } from './domain/cart.ts'
+import { getMenu, searchFilters, searchRestaurants } from './domain/catalog.ts'
 import { DomainError, type ErrorCode } from './domain/errors.ts'
+import { cancelOrder, listOrders, placeOrder, previewOrder, trackOrder } from './domain/orders.ts'
 import { createUser, profileInput, profilePatch, updateProfile, type UserContext } from './domain/profile.ts'
 
 const DAY = 24 * 60
@@ -16,12 +19,23 @@ const STATUS: Partial<Record<ErrorCode, 400 | 401 | 404 | 429>> = { INVALID_INPU
 const email = z.string().trim().toLowerCase().pipe(z.email().max(200))
 const signupBody = profileInput.extend({ email, password: z.string().min(8).max(200) })
 const loginBody = z.object({ email, password: z.string().max(200) })
+const placeBody = z.object({ confirmation_id: z.string().max(200) })
 const tokenBody = z.object({ label: z.string().trim().min(1).max(60) })
 
-async function readBody<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
-  const parsed = schema.safeParse(await c.req.json().catch(() => undefined))
+function parse<T extends z.ZodType>(schema: T, value: unknown): z.infer<T> {
+  const parsed = schema.safeParse(value)
   if (!parsed.success) throw new DomainError('INVALID_INPUT', z.prettifyError(parsed.error))
   return parsed.data
+}
+const readBody = async <T extends z.ZodType>(c: Context, schema: T) => parse(schema, await c.req.json().catch(() => undefined))
+
+/** Query strings are all text: turn them into the types the filters expect. */
+function readFilters(c: Context) {
+  const value = (key: string, text: string) =>
+    key === 'exclude_allergens' ? text.split(',').filter(Boolean)
+      : key === 'veg_only' ? text === 'true'
+        : key === 'query' || key === 'cuisine' || key === 'sort' ? text : Number(text)
+  return parse(searchFilters, Object.fromEntries(Object.entries(c.req.query()).map(([k, v]) => [k, value(k, v ?? '')])))
 }
 
 /** Behind a proxy, set CLIENT_IP_HEADER to the header the host itself writes. Clients can fake any other header. */
@@ -113,6 +127,18 @@ export function createApp(db: Db) {
     if (!gone) throw new DomainError('NOT_FOUND', 'No such token.')
     return c.json({ ok: true })
   })
+
+  app.get('/api/restaurants', async c => c.json(await searchRestaurants(db, await anyUser(c), readFilters(c))))
+  app.get('/api/restaurants/:id/menu', async c => c.json(await getMenu(db, await anyUser(c), c.req.param('id'))))
+
+  app.get('/api/cart', async c => c.json(await viewCart(db, await anyUser(c))))
+  app.post('/api/cart/items', async c => c.json(await addToCart(db, await anyUser(c), await readBody(c, addToCartInput))))
+
+  app.post('/api/orders/preview', async c => c.json(await previewOrder(db, await anyUser(c))))
+  app.post('/api/orders', async c => c.json(await placeOrder(db, await anyUser(c), (await readBody(c, placeBody)).confirmation_id)))
+  app.get('/api/orders', async c => c.json(await listOrders(db, await anyUser(c))))
+  app.get('/api/orders/:id', async c => c.json(await trackOrder(db, await anyUser(c), c.req.param('id'))))
+  app.post('/api/orders/:id/cancel', async c => c.json(await cancelOrder(db, await anyUser(c), c.req.param('id'))))
 
   return app
 }
