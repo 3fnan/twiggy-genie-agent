@@ -15,6 +15,8 @@ const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url)
 export async function createDb(url: string): Promise<Db> {
   if (/^postgres(ql)?:/.test(url)) {
     const db = drizzlePg(url, { schema })
+    // Hosted databases drop idle connections. Without a listener that would crash the server; the pool just opens a new one.
+    db.$client.on('error', err => console.error('Idle database connection lost:', err.message))
     // shortcut: no lock around migrations, add one before running several instances
     await migratePg(db, { migrationsFolder })
     return db
