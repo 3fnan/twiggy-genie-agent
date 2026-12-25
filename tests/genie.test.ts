@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { MockLanguageModelV4 } from 'ai/test'
 import { eq } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { issueToken } from '../src/auth.ts'
@@ -166,3 +167,18 @@ test('Genie knows the usual dishes', async () => {
   await second.send('my usual')
   expect(seen).toContain(`${dish.name} (${dish.id})`)
 })
+
+test('a model that never answers ends in a clear error, not endless waiting', async () => {
+  const real = AbortSignal.timeout.bind(AbortSignal)
+  const spy = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => real(ms === 60_000 ? 50 : ms))
+  try {
+    const stuck = new MockLanguageModelV4({
+      doStream: ({ abortSignal }) => new Promise((_, reject) => abortSignal?.addEventListener('abort', () => reject(abortSignal.reason))),
+    })
+    const cookie = `session=${(await issueToken(db, u.userId, 'session', 'web', 5)).token}`
+    const res = await createApp(db, stuck).request('/api/chat', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ conversation_id: randomUUID(), text: 'I want shawarma' }) })
+    const body = await res.text()
+    expect(body).toContain('"type":"error"')
+    expect(body).toContain('took too long')
+  } finally { spy.mockRestore() }
+}, 5000)

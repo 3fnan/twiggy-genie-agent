@@ -15,13 +15,14 @@ import { isClearYes, readLimits } from './guard.ts'
 
 const MAX_STEPS = 10
 const HISTORY = 20
+const TIMEOUT = 60_000 // for a whole reply; a busy model can otherwise hang for minutes
 const DAILY_PER_USER = 100
 const DAILY_TOTAL = 1000 // protects the model bill
 
 type Conversation = typeof conversations.$inferSelect
 type Parts = UIMessage['parts']
 
-const instructions = ({ profile }: UserContext, untracked: string[], usual: Awaited<ReturnType<typeof usualDishes>>) => `You are Genie, the ordering assistant of Twiggy, a food delivery app in India. Be warm and brief. Reply in the language and script the user writes in, including Hinglish. Write plain text without Markdown.
+const instructions = ({ profile }: UserContext, untracked: string[], usual: Awaited<ReturnType<typeof usualDishes>>) => `You are Genie, the ordering assistant of Twiggy, a food delivery app in India. Be warm and brief. Reply in the language and script of the user's latest message: English to English, Hinglish to Hinglish. A dish name does not make a message Hinglish. Write plain text without Markdown.
 
 The user: diet ${profile.diet}; allergies: ${profile.allergens.join(', ') || 'none'}; city ${profile.city}; usual budget ₹${profile.budget} per order. You know this already, so never ask for it.
 ${usual.length > 0 ? `Dishes they order most: ${usual.map(d => `${d.name} (${d.dish_id}) from ${d.restaurant}`).join('; ')}. For "my usual", add the first one. You may suggest these when a request is vague; still ask first.\n` : ''}${untracked.length > 0 ? `The user is allergic to ${untracked.join(', ')}, which the restaurants' data does not cover. Say clearly that you cannot check it before they decide, and avoid dishes whose name suggests it.\n` : ''}
@@ -143,6 +144,7 @@ export async function runTurn({ db, user, conversationId, text, model, appFetch 
       instructions: instructions(user, unchecked, await usualDishes(db, user)),
       messages: await convertToModelMessages(recent.slice(recent.findIndex(m => m.role === 'user')), { ignoreIncompleteToolCalls: true }),
       tools,
+      abortSignal: AbortSignal.timeout(TIMEOUT),
       stopWhen: isStepCount(MAX_STEPS),
       prepareStep: ({ stepNumber }) => (stepNumber === MAX_STEPS - 1 ? { toolChoice: 'none' } : {}), // always end with words
       onError: ({ error }) => console.error(error),
@@ -155,7 +157,10 @@ export async function runTurn({ db, user, conversationId, text, model, appFetch 
         if (responseMessage.parts.length > 0) await db.insert(messages).values({ conversation_id: conversation.id, role: 'assistant', parts: responseMessage.parts })
       },
     })
-    const [toBrowser, toServer] = stream.tee()
+    // The library ends a timed-out reply without a word. Say what happened instead.
+    const [toBrowser, toServer] = stream.pipeThrough(new TransformStream({
+      transform: (chunk, out) => out.enqueue(chunk.type === 'abort' ? { type: 'error', errorText: 'Genie took too long to answer. Please try again.' } : chunk),
+    })).tee()
     void drain(toServer).catch(console.error).finally(() => Promise.all([mcp.close(), endSession()]).catch(console.error))
     return createUIMessageStreamResponse({ stream: toBrowser })
   } catch (err) {
