@@ -65,7 +65,6 @@ export const dishes = pgTable('dishes', {
 export const carts = pgTable('carts', {
   id: uuid().primaryKey().defaultRandom(),
   user_id: userId().unique(),
-  restaurant_id: text().references(() => restaurants.id),
   version: integer().notNull().default(0),
   avoid_allergens: text().array().$type<Allergen[]>().notNull().default([]),
   max_total: integer(),
