@@ -3,6 +3,12 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: ci }
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -10,3 +16,6 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # PGlite has one connection, so only a real Postgres can prove that a double click makes one order.
+      - run: npx vitest run tests/orders.test.ts
+        env: { TEST_DATABASE_URL: 'postgres://postgres:ci@localhost:5432/postgres' }
